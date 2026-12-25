@@ -78,6 +78,14 @@ export async function exportWorkbookToXlsxBuffer(workbookId) {
         }
 
         if (cell.z) outCell.z = cell.z;
+        if (cell.style?.bold || cell.style?.bg || cell.style?.color) {
+          outCell.s = {
+            ...(cell.style.bold ? { font: { bold: true } } : {}),
+            ...(cell.style.bg
+              ? { fill: { patternType: 'solid', fgColor: { rgb: cell.style.bg.replace('#', '').toUpperCase() } } }
+              : {}),
+          };
+        }
         if (cell.l?.target) {
           outCell.l = {
             Target: cell.l.target,

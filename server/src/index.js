@@ -17,6 +17,7 @@ import recordRoutes from './routes/records.js';
 import categoryRoutes from './routes/categories.js';
 import dashboardRoutes from './routes/dashboard.js';
 import exportRoutes from './routes/export.js';
+import linkRoutes from './routes/links.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -57,6 +58,7 @@ export function createApp() {
   app.use('/api/workbooks', categoryRoutes);
   app.use('/api/workbooks', dashboardRoutes);
   app.use('/api/workbooks', exportRoutes);
+  app.use('/api/workbooks', linkRoutes);
 
   // Serve built client static assets if present (production single-server mode).
   const clientDist = path.resolve(__dirname, '../../client/dist');

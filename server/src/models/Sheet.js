@@ -8,13 +8,16 @@ const columnMetaSchema = new mongoose.Schema(
     normalizedHeader: { type: String, default: '' },
     dataType: {
       type: String,
-      enum: ['string', 'number', 'currency', 'percentage', 'date', 'boolean', 'id', 'hyperlink', 'error', 'mixed', 'empty'],
+      enum: ['string', 'number', 'currency', 'percentage', 'date', 'boolean', 'select', 'formula', 'link', 'id', 'hyperlink', 'error', 'mixed', 'empty'],
       default: 'string',
     },
     canonicalField: { type: String, default: null }, // null = kept as unknown/extra column!
     keep: { type: Boolean, default: true },
     currency: { type: String, default: null },
     hasFormulas: { type: Boolean, default: false },
+    formulaTemplate: { type: String, default: null },
+    options: { type: [String], default: [] },
+    width: { type: Number, default: null },
     numberFormat: { type: String, default: '' },
     isKeyCandidate: { type: Boolean, default: false },
     isRedacted: { type: Boolean, default: false },
@@ -27,8 +30,8 @@ const columnMetaSchema = new mongoose.Schema(
 const sheetSchema = new mongoose.Schema(
   {
     workbookId: { type: mongoose.Schema.Types.ObjectId, ref: 'Workbook', required: true, index: true },
-    sourceFileId: { type: mongoose.Schema.Types.ObjectId, ref: 'SourceFile', required: true, index: true },
-    sourceFileName: { type: String, required: true },
+    sourceFileId: { type: mongoose.Schema.Types.ObjectId, ref: 'SourceFile', default: null, index: true },
+    sourceFileName: { type: String, default: 'Created in LedgerLens' },
     name: { type: String, required: true },
     hfSheetName: { type: String, required: true }, // unique name inside HyperFormula instance
     sheetIndex: { type: Number, default: 0 },

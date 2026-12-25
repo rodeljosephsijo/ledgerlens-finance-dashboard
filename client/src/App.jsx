@@ -106,7 +106,11 @@ export default function App() {
           onChanged={handleChanged}
         />
       ) : activeTab === 'sheets' ? (
-        <SheetViewerPage workbookId={activeWorkbook.id} onChanged={handleChanged} />
+        <SheetViewerPage
+          workbookId={activeWorkbook.id}
+          onChanged={handleChanged}
+          onNavigate={setActiveTab}
+        />
       ) : activeTab === 'categories' ? (
         <CategoriesPage workbookId={activeWorkbook.id} onChanged={handleChanged} />
       ) : (

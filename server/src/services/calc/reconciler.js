@@ -51,9 +51,21 @@ export async function reconcileWorkbookTotals(workbookId) {
         const calculatedVal = parseNumericValue(cell.v);
         if (originalCached === null && calculatedVal === null) continue;
 
+        // If the totals cell explicitly specifies a SUM(X1:X2) range, sum only rows inside that range!
+        let rowsToSum = dataRows;
+        if (cell.f) {
+          const rangeM = /^\s*=?\s*-?\s*(?:SUM|SUBTOTAL)\s*\(\s*(?:\d+\s*,\s*)?(?:(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?(\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+)\s*\)$/i.exec(cell.f);
+          if (rangeM) {
+            const rBounds = parseRange(rangeM[1]);
+            if (rBounds) {
+              rowsToSum = dataRows.filter((dr) => dr.rowIndex >= rBounds.s.r && dr.rowIndex <= rBounds.e.r);
+            }
+          }
+        }
+
         let importedSum = 0;
         let hasNumeric = false;
-        for (const dr of dataRows) {
+        for (const dr of rowsToSum) {
           const val = parseNumericValue(dr.cells?.[col.colLetter]?.v);
           if (val !== null) {
             importedSum += val;

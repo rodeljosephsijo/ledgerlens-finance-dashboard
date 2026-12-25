@@ -11,10 +11,8 @@ import {
   applyValueToCell,
   cloneFormulaToRow,
   expandFormulasForAppendedRow,
-  recalculateWorkspace,
 } from '../services/calc/formulaEngine.js';
-import { syncAllRecordsInWorkbook } from '../services/calc/recordSync.js';
-import { reconcileWorkbookTotals } from '../services/calc/reconciler.js';
+import { recalculateWithDependents } from '../services/calc/cascade.js';
 import { computeDedupKey, computeRowHash } from '../services/import/dedupService.js';
 import { expandRangeEndRowInFormula } from '../utils/excelCoords.js';
 
@@ -180,9 +178,7 @@ router.post(
     sheet.stats.rowCount = rows.length + 1;
     await sheet.save();
 
-    await recalculateWorkspace(req.workbook._id);
-    await syncAllRecordsInWorkbook(req.workbook._id);
-    await reconcileWorkbookTotals(req.workbook._id);
+    await recalculateWithDependents(req.workbook._id);
 
     const record = await RecordModel.findOne({ sheetRowId: rowDoc._id }).lean();
     return res.status(201).json({ record, redactionNotices: notices });
@@ -241,9 +237,7 @@ router.patch(
     rowDoc.markModified('cells');
     await rowDoc.save();
 
-    await recalculateWorkspace(req.workbook._id);
-    await syncAllRecordsInWorkbook(req.workbook._id);
-    await reconcileWorkbookTotals(req.workbook._id);
+    await recalculateWithDependents(req.workbook._id);
 
     const updatedRec = await RecordModel.findOne({ sheetRowId: rowDoc._id }).lean();
     return res.json({ record: updatedRec, redactionNotices: notices });
@@ -308,9 +302,7 @@ router.delete(
     sheet.stats.rowCount = remaining.length;
     await sheet.save();
 
-    await recalculateWorkspace(req.workbook._id);
-    await syncAllRecordsInWorkbook(req.workbook._id);
-    await reconcileWorkbookTotals(req.workbook._id);
+    await recalculateWithDependents(req.workbook._id);
 
     return res.json({ ok: true });
   })

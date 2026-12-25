@@ -212,7 +212,7 @@ export async function syncRecordsForSheet(sheetDoc) {
 
   // Upsert preserves stable Record _ids across recalculations and custom field edits!
   if (bulkOps.length > 0) {
-    await RecordModel.bulkWrite(bulkOps);
+    await RecordModel.bulkWrite(bulkOps, { ordered: false });
   }
   await RecordModel.deleteMany({
     sheetId: sheetDoc._id,

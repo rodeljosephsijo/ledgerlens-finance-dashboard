@@ -28,7 +28,7 @@ const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'import', label: 'Import Files', icon: Upload },
   { id: 'records', label: 'Records', icon: ListFilter },
-  { id: 'sheets', label: 'Sheets & Formulas', icon: Table2 },
+  { id: 'sheets', label: 'Sheets & Data', icon: Table2 },
   { id: 'categories', label: 'Categories & Fields', icon: Tags },
   { id: 'diagnostics', label: 'Formula Health', icon: Activity },
 ];

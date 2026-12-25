@@ -401,7 +401,160 @@ async function runAllTests() {
     assert.equal(exp2Json.includes('5500 0000 0000 0004'), false, 'Exported wb2 must not contain full Mastercard number');
     console.log('   PASS: Second workbook export clean & secret-free!\n');
 
-    console.log('=== ALL 6 VERIFICATION SUITES PASSED ===');
+    // =========================================================================
+    // TEST 7: Excel-Replacement Creation, Field/Row/Totals CRUD, & Cross-Workbook Live Links!
+    // =========================================================================
+    console.log('[7/7] Testing scratch sheet creation, field/row/totals CRUD & live cross-workbook links...');
+    const app2 = createApp();
+    const srv2 = await new Promise((resolve) => {
+      const s = app2.listen(0, () => resolve(s));
+    });
+    const base2 = `http://127.0.0.1:${srv2.address().port}/api`;
+
+    try {
+      const reg2 = await fetch(`${base2}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'linktest@example.com', name: 'Link Tester', password: 'StrongPassword9!' }),
+      });
+      assert.equal(reg2.status, 201);
+      const { token: tok2, defaultWorkbookId: wbAId } = await reg2.json();
+      const h2 = { Authorization: `Bearer ${tok2}`, 'Content-Type': 'application/json' };
+
+      // Rename Workbook A -> "Source Sales"
+      await fetch(`${base2}/workbooks/${wbAId}`, {
+        method: 'PATCH',
+        headers: h2,
+        body: JSON.stringify({ name: 'Source Sales' }),
+      });
+
+      // Create a brand new sheet from scratch inside Workbook A with select + formula column!
+      const csA = await fetch(`${base2}/workbooks/${wbAId}/sheets`, {
+        method: 'POST',
+        headers: h2,
+        body: JSON.stringify({
+          name: 'Orders',
+          role: 'income',
+          subRole: 'income_list',
+          initialRows: 2,
+          fields: [
+            { label: 'Order ID', dataType: 'string' },
+            { label: 'Qty', dataType: 'number' },
+            { label: 'Unit Price', dataType: 'currency' },
+            { label: 'Line Total', dataType: 'formula', formulaTemplate: '=B2*C2' },
+            { label: 'Status', dataType: 'select', options: ['Paid', 'Pending'] },
+          ],
+        }),
+      });
+      assert.equal(csA.status, 201);
+      const { sheet: ordersSheet } = await csA.json();
+
+      // Batch edit (simulate paste from Excel)
+      const batchRes = await fetch(`${base2}/workbooks/${wbAId}/sheets/${ordersSheet._id}/cells/batch`, {
+        method: 'PATCH',
+        headers: h2,
+        body: JSON.stringify({
+          edits: [
+            { rowIndex: 1, colLetter: 'A', value: 'ORD-1' },
+            { rowIndex: 1, colLetter: 'B', value: 3 },
+            { rowIndex: 1, colLetter: 'C', value: 100 },
+            { rowIndex: 1, colLetter: 'E', value: 'Paid' },
+            { rowIndex: 2, colLetter: 'A', value: 'ORD-2' },
+            { rowIndex: 2, colLetter: 'B', value: 5 },
+            { rowIndex: 2, colLetter: 'C', value: 200 },
+            { rowIndex: 2, colLetter: 'E', value: 'Pending' },
+          ],
+        }),
+      });
+      assert.equal(batchRes.status, 200);
+
+      // Add live Totals row (=SUM on Line Total col D)
+      const totRes = await fetch(`${base2}/workbooks/${wbAId}/sheets/${ordersSheet._id}/totals-row`, {
+        method: 'POST',
+        headers: h2,
+        body: JSON.stringify({ aggregations: { B: 'SUM', D: 'SUM' }, label: 'TOTAL' }),
+      });
+      assert.equal(totRes.status, 200);
+
+      const ordersAfter = await (await fetch(`${base2}/workbooks/${wbAId}/sheets/${ordersSheet._id}`, { headers: h2 })).json();
+      assert.ok(approxEq(ordersAfter.rows.find((r) => r.rowIndex === 1)?.cells?.D?.v, 300), 'Line total row 1 should be 300');
+      assert.ok(approxEq(ordersAfter.rows.find((r) => r.rowIndex === 2)?.cells?.D?.v, 1000), 'Line total row 2 should be 1000');
+      assert.ok(approxEq(ordersAfter.rows.find((r) => r.rowIndex === 3)?.cells?.D?.v, 1300), 'Totals row should sum to 1300');
+
+      // Duplicate row 2 & verify total becomes 2300
+      const dupRes = await fetch(`${base2}/workbooks/${wbAId}/sheets/${ordersSheet._id}/rows/2/duplicate`, {
+        method: 'POST',
+        headers: h2,
+      });
+      assert.equal(dupRes.status, 201);
+      const ordersDup = await (await fetch(`${base2}/workbooks/${wbAId}/sheets/${ordersSheet._id}`, { headers: h2 })).json();
+      assert.ok(approxEq(ordersDup.rows.find((r) => r.kind === 'totals')?.cells?.D?.v, 2300), 'After duplicate total should be 2300');
+
+      // Rename field C -> "Rate" and verify persistence
+      const renRes = await fetch(`${base2}/workbooks/${wbAId}/sheets/${ordersSheet._id}/fields/C`, {
+        method: 'PATCH',
+        headers: h2,
+        body: JSON.stringify({ header: 'Rate' }),
+      });
+      assert.equal(renRes.status, 200);
+      assert.equal((await renRes.json()).sheet.mapping.columns.find((c) => c.colLetter === 'C').header, 'Rate');
+
+      // Create Workbook B ("Executive Summary") and LINK Workbook A's total & order lookup LIVE!
+      const wbBRes = await fetch(`${base2}/workbooks`, {
+        method: 'POST',
+        headers: h2,
+        body: JSON.stringify({ name: 'Executive Summary' }),
+      });
+      const wbBId = (await wbBRes.json()).workbook.id;
+      const summarySheet = (
+        await (
+          await fetch(`${base2}/workbooks/${wbBId}/sheets`, {
+            method: 'POST',
+            headers: h2,
+            body: JSON.stringify({ name: 'KPIs', mode: 'summary_kv', initialRows: 4 }),
+          })
+        ).json()
+      ).sheet;
+
+      // Apply live cross-workbook SUM link from Source Sales -> Orders col D into KPIs!B1
+      const lnk1 = await fetch(`${base2}/workbooks/${wbBId}/links/apply`, {
+        method: 'POST',
+        headers: h2,
+        body: JSON.stringify({
+          targetSheetId: summarySheet._id,
+          destRowIndex: 0,
+          destColLetter: 'B',
+          mode: 'aggregate',
+          sourceWorkbookId: wbAId,
+          sourceSheetId: ordersSheet._id,
+          aggregateFn: 'SUM',
+          sourceColLetter: 'D',
+        }),
+      });
+      assert.equal(lnk1.status, 201);
+
+      let kpiData = await (await fetch(`${base2}/workbooks/${wbBId}/sheets/${summarySheet._id}`, { headers: h2 })).json();
+      assert.ok(approxEq(kpiData.rows.find((r) => r.rowIndex === 0)?.cells?.B?.v, 2300), 'Cross-workbook SUM should equal 2300');
+
+      // NOW EDIT SOURCE WORKBOOK A (Orders!B2 from 5 -> 10 => Line Total 2000 => Sum 3300)
+      // AND VERIFY WORKBOOK B AUTOMATICALLY CASCADES TO 3300!!
+      const editA = await fetch(`${base2}/workbooks/${wbAId}/sheets/${ordersSheet._id}/cells`, {
+        method: 'PATCH',
+        headers: h2,
+        body: JSON.stringify({ rowIndex: 2, colLetter: 'B', value: 10 }),
+      });
+      assert.equal(editA.status, 200);
+      assert.equal((await editA.json()).cascadedWorkbookCount, 1, 'Should cascade recalc to dependent Workbook B!');
+
+      kpiData = await (await fetch(`${base2}/workbooks/${wbBId}/sheets/${summarySheet._id}`, { headers: h2 })).json();
+      assert.ok(approxEq(kpiData.rows.find((r) => r.rowIndex === 0)?.cells?.B?.v, 3300), 'Dependent Workbook B must auto-update to 3300!');
+
+      console.log('   PASS: Scratch sheet, batch paste, duplicate row, totals row, field rename, AND live cross-workbook cascade passed!\n');
+    } finally {
+      srv2.close();
+    }
+
+    console.log('=== ALL 7 VERIFICATION SUITES PASSED ===');
   } finally {
     await disconnectDB();
   }

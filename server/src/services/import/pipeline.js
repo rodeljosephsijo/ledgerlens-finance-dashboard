@@ -12,9 +12,8 @@ import {
   findSavedMapping,
   saveImportMapping,
 } from './dedupService.js';
-import { allocateHfSheetName, recalculateWorkspace } from '../calc/formulaEngine.js';
-import { reconcileWorkbookTotals } from '../calc/reconciler.js';
-import { syncAllRecordsInWorkbook } from '../calc/recordSync.js';
+import { allocateHfSheetName } from '../calc/formulaEngine.js';
+import { recalculateWithDependents } from '../calc/cascade.js';
 import { SourceFile } from '../../models/SourceFile.js';
 import { Sheet } from '../../models/Sheet.js';
 import { SheetRow } from '../../models/SheetRow.js';
@@ -627,14 +626,10 @@ export async function commitImportBatch(workbookId, files, userDecisions = {}) {
     await FormulaIssue.insertMany(ambiguityIssues);
   }
 
-  // Recalculate workspace formulas with HyperFormula!
-  const calcSummary = await recalculateWorkspace(workbookId);
-
-  // Sync canonical records & categories from calculated SheetRows!
-  await syncAllRecordsInWorkbook(workbookId);
-
-  // Reconcile imported totals against original Excel cells!
-  const reconciliation = await reconcileWorkbookTotals(workbookId);
+  // Recalculate workspace formulas with HyperFormula, sync records/categories, reconcile totals, and cascade to linked workbooks!
+  const cascadeRes = await recalculateWithDependents(workbookId);
+  const calcSummary = cascadeRes.calcSummary;
+  const reconciliation = cascadeRes.reconciliation;
 
   // Record audit entry.
   const importRun = await ImportRun.create({

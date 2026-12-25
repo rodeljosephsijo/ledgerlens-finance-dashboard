@@ -1,7 +1,7 @@
 import { colIndexToLetter } from '../../utils/excelCoords.js';
 import { isDateFormat } from '../../utils/dateUtils.js';
 
-const TOTAL_LABEL_RE = /^(?:grand\s+|sub\s*|net\s+)?(total|subtotal|sum|balance|ending\s+balance|closing\s+balance|amount\s+total)s?\b/i;
+const TOTAL_LABEL_RE = /^(?:grand\s+|sub\s*|net\s+)?(total|subtotal|sum|average|avg|min|max|median|balance|ending\s+balance|closing\s+balance|amount\s+total)s?\b/i;
 const AGG_FORMULA_RE = /\b(SUM|SUMIF|SUMIFS|SUBTOTAL|AVERAGE|AVERAGEIF|AVERAGEIFS|COUNT|COUNTA|COUNTIF|COUNTIFS|MIN|MAX)\s*\(/i;
 
 function isCellNonEmpty(cell) {

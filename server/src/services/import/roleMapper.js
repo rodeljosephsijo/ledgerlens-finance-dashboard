@@ -160,17 +160,41 @@ export function suggestSheetMapping(parsedSheet, structure, columns) {
   let subRole = 'other';
   let confidence = 0.5;
 
-  const isCardBillSchema = (hasField('billedAmount') || hasField('outstandingAmount')) && (hasField('statementMonth') || hasField('cardId') || /\bbill|statement\b/.test(nameNorm));
-  const isCardAccountSchema = (hasField('last4') || hasField('network') || hasField('statementDay') || hasField('creditLimit')) && !isCardBillSchema;
-  const isLoanAccountSchema = (hasField('principal') || hasField('lender') || hasField('tenureMonths')) && (hasField('emiAmount') || hasField('outstandingAmount') || hasField('emisPaid'));
-  const isLoanScheduleSchema = hasField('emiAmount') && hasField('dueDate') && !hasField('principal');
+  const isCardAccountSchema =
+    hasField('last4') ||
+    hasField('network') ||
+    hasField('statementDay') ||
+    hasField('creditLimit') ||
+    (hasField('cardId') && hasField('cardName') && !hasField('billedAmount') && !hasField('statementMonth') && !hasField('dueDate'));
+  const isCardBillSchema =
+    !isCardAccountSchema &&
+    (hasField('billedAmount') || hasField('cardId') || /\b(card\s*bill|statement)\b/.test(nameNorm)) &&
+    (hasField('billedAmount') || hasField('outstandingAmount') || hasField('statementMonth') || hasField('dueDate'));
+  const hasScheduleSignal =
+    /\b(schedule|amortiz|repayment|installment|emi\s*schedule)\b/.test(nameNorm) ||
+    (hasField('dueDate') && hasField('emiAmount') && !hasField('tenureMonths') && !hasField('emisPaid'));
+  const isLoanScheduleSchema =
+    hasField('emiAmount') && hasField('dueDate') && (hasScheduleSignal || !hasField('principal'));
+  const isLoanAccountSchema =
+    !isLoanScheduleSchema &&
+    (hasField('loanId') || hasField('tenureMonths') || hasField('emisPaid') || (hasField('principal') && hasField('emiAmount')));
   const isUpcomingDuesSchema = hasField('dueDate') && (hasField('outstandingAmount') || hasField('amount')) && hasField('sourceId');
   const isCategoryRefSchema = (hasField('category') || hasField('categoryId') || /\bcategor/.test(nameNorm)) && !hasField('amount') && !hasField('debitAmount') && !hasField('date');
-  const isAccountRefSchema = (hasField('account') || hasField('accountId') || /\baccount|wallet|bank\b/.test(nameNorm)) && !hasField('date') && !hasField('debitAmount') && !hasField('billedAmount') && !hasField('emiAmount');
+  const isAccountRefSchema =
+    (hasField('accountId') || /\baccounts?|wallets?|bank\s*accounts?\b/.test(nameNorm)) &&
+    !hasField('date') &&
+    !hasField('debitAmount') &&
+    !hasField('billedAmount') &&
+    !hasField('emiAmount') &&
+    !hasField('tenureMonths');
 
   if (isUpcomingDuesSchema || (/\bupcoming|dues|reminders?\b/.test(nameNorm) && hasField('dueDate'))) {
     role = 'custom';
     subRole = 'upcoming_dues';
+    confidence = 0.88;
+  } else if (isAccountRefSchema) {
+    role = 'custom';
+    subRole = 'accounts';
     confidence = 0.88;
   } else if (isCardBillSchema) {
     role = 'credit_cards';
@@ -180,22 +204,18 @@ export function suggestSheetMapping(parsedSheet, structure, columns) {
     role = 'credit_cards';
     subRole = 'card_account';
     confidence = 0.92;
+  } else if (isLoanScheduleSchema) {
+    role = 'loans';
+    subRole = 'loan_schedule';
+    confidence = 0.92;
   } else if (isLoanAccountSchema) {
     role = 'loans';
     subRole = 'loan_account';
     confidence = 0.93;
-  } else if (isLoanScheduleSchema) {
-    role = 'loans';
-    subRole = 'loan_schedule';
-    confidence = 0.9;
   } else if (isCategoryRefSchema) {
     role = 'custom';
     subRole = 'categories';
     confidence = 0.86;
-  } else if (isAccountRefSchema) {
-    role = 'custom';
-    subRole = 'accounts';
-    confidence = 0.84;
   } else if ((hasField('amount') || hasSeparateDebitCredit) && (hasField('date') || hasField('category') || hasField('description'))) {
     if (/\bincome|salary|earnings|revenue|receipts?\b/.test(nameNorm) && !hasMixedFlow) {
       role = 'income';

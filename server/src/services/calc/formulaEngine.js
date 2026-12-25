@@ -1,7 +1,6 @@
 import { HyperFormula, DetailedCellError } from 'hyperformula';
 import {
   analyzeFormula,
-  colIndexToLetter,
   colLetterToIndex,
   coordsToCellRef,
   expandRangeEndRowInFormula,
@@ -28,7 +27,7 @@ export function getSupportedFunctions() {
       cachedSupportedFns = new Set([
         'SUM', 'SUMIF', 'SUMIFS', 'AVERAGE', 'COUNT', 'COUNTA', 'COUNTIF', 'COUNTIFS',
         'MIN', 'MAX', 'IF', 'IFERROR', 'AND', 'OR', 'NOT', 'VLOOKUP', 'HLOOKUP', 'INDEX', 'MATCH',
-        'ROUND', 'ABS', 'INT', 'MOD', 'DATE', 'YEAR', 'MONTH', 'DAY', 'TODAY', 'SUBTOTAL',
+        'ROUND', 'ABS', 'INT', 'MOD', 'DATE', 'YEAR', 'MONTH', 'DAY', 'TODAY', 'SUBTOTAL', 'PMT',
       ]);
     }
   }
@@ -39,8 +38,15 @@ function normalizeFileName(name) {
   return String(name || '').split(/[\\/]/).pop().toLowerCase().trim();
 }
 
+function stripExt(name) {
+  return normalizeFileName(name).replace(/\.(xlsx|xls|csv|tsv)$/i, '');
+}
+
 function isHfError(val) {
-  return val instanceof DetailedCellError || (val && typeof val === 'object' && 'type' in val && 'value' in val && String(val.value).startsWith('#'));
+  return (
+    val instanceof DetailedCellError ||
+    (val && typeof val === 'object' && 'type' in val && 'value' in val && String(val.value).startsWith('#'))
+  );
 }
 
 function normalizeForCompare(val) {
@@ -57,14 +63,12 @@ function valuesMatch(a, b) {
   const nb = normalizeForCompare(b);
   if (na === null && nb === null) return true;
   if (na === null || nb === null) {
-    // Treat 0 and empty as mismatch only if significant; Excel empty referenced cell = 0
     if ((na === 0 && nb === null) || (na === null && nb === 0)) return true;
     return false;
   }
   if (typeof na === 'number' && typeof nb === 'number') {
     return Math.abs(na - nb) <= 0.01;
   }
-  // If one is numeric string and the other number
   const pa = parseNumericValue(na);
   const pb = parseNumericValue(nb);
   if (pa !== null && pb !== null) {
@@ -73,9 +77,6 @@ function valuesMatch(a, b) {
   return String(na).toLowerCase() === String(nb).toLowerCase();
 }
 
-/**
- * Make a collision-safe unique HyperFormula sheet name within a workbook.
- */
 export function allocateHfSheetName(baseName, usedNamesSet) {
   const clean = String(baseName || 'Sheet').replace(/[\[\]*?:/\\]/g, '_').trim() || 'Sheet';
   if (!usedNamesSet.has(clean.toLowerCase())) {
@@ -93,12 +94,11 @@ export function allocateHfSheetName(baseName, usedNamesSet) {
 
 function toHfInputValue(cell) {
   if (!cell) return null;
-  const v = cell.origV ?? cell.v;
+  const v = cell.v ?? cell.origV;
   if (v === null || v === undefined || v === '') return null;
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   if (typeof v === 'boolean') return v;
   if (cell.t === 'e' || isErrorString(v)) return String(v);
-  // If cell is explicitly numeric formatted string, pass number to HF
   if (cell.t === 'n') {
     const num = parseNumericValue(v);
     if (num !== null) return num;
@@ -107,17 +107,91 @@ function toHfInputValue(cell) {
 }
 
 /**
- * Rebuild and recalculate the entire workspace with HyperFormula.
- * Updates `sheetRows` computed values, replaces formula/reference `formulaIssues`,
- * and updates `workbook.lastCalcSummary`.
- * Preserves existing `security_redacted` and `date_ambiguity` issues!
+ * Resolve an external workbook reference token against sibling workbooks owned by the same user.
+ */
+function findExternalSheetMatch(token, targetSheetName, siblingContext) {
+  const normTok = normalizeFileName(token);
+  const bareTok = stripExt(token);
+  const normSheet = String(targetSheetName || '').toLowerCase().trim();
+
+  // Priority 1: exact source file name + sheet name
+  const exactFile = siblingContext.byFileAndSheet.get(`${normTok}::${normSheet}`);
+  if (exactFile) return exactFile;
+
+  // Priority 2: workbook ID + sheet name
+  const byId = siblingContext.byWbIdAndSheet.get(`${normTok}::${normSheet}`);
+  if (byId) return byId;
+
+  // Priority 3: workbook name (with or without .xlsx) + sheet name
+  const byWbName =
+    siblingContext.byWbNameAndSheet.get(`${normTok}::${normSheet}`) ||
+    siblingContext.byWbNameAndSheet.get(`${bareTok}::${normSheet}`);
+  if (byWbName) return byWbName;
+
+  // Priority 4: bare source file name + sheet name
+  const byBareFile = siblingContext.byBareFileAndSheet.get(`${bareTok}::${normSheet}`);
+  if (byBareFile) return byBareFile;
+
+  return null;
+}
+
+async function loadSiblingWorkbookContext(workbook) {
+  const ctx = {
+    byFileAndSheet: new Map(),
+    byBareFileAndSheet: new Map(),
+    byWbNameAndSheet: new Map(),
+    byWbIdAndSheet: new Map(),
+    wbNameById: new Map(),
+    loadedAliases: new Map(), // sheetId -> hfAlias
+  };
+  if (!workbook?.userId) return ctx;
+
+  const siblingWbs = await Workbook.find({
+    userId: workbook.userId,
+    _id: { $ne: workbook._id },
+  }).select('_id name').lean();
+  if (siblingWbs.length === 0) return ctx;
+
+  const sibIds = siblingWbs.map((w) => w._id);
+  for (const w of siblingWbs) ctx.wbNameById.set(String(w._id), w.name);
+
+  const sibSheets = await Sheet.find({ workbookId: { $in: sibIds } })
+    .select('_id workbookId name hfSheetName sourceFileName layout')
+    .lean();
+
+  for (const sh of sibSheets) {
+    const wbIdStr = String(sh.workbookId);
+    const wbName = ctx.wbNameById.get(wbIdStr) || '';
+    const sn = sh.name.toLowerCase();
+    const fn = normalizeFileName(sh.sourceFileName);
+    const bareFn = stripExt(sh.sourceFileName);
+    const entry = { sheet: sh, workbookId: sh.workbookId, workbookName: wbName };
+
+    if (fn) ctx.byFileAndSheet.set(`${fn}::${sn}`, entry);
+    if (bareFn) ctx.byBareFileAndSheet.set(`${bareFn}::${sn}`, entry);
+    ctx.byWbIdAndSheet.set(`${wbIdStr.toLowerCase()}::${sn}`, entry);
+    if (wbName) {
+      ctx.byWbNameAndSheet.set(`${normalizeFileName(wbName)}::${sn}`, entry);
+      ctx.byWbNameAndSheet.set(`${stripExt(wbName)}::${sn}`, entry);
+    }
+  }
+
+  return ctx;
+}
+
+/**
+ * High-performance workspace recalculation with HyperFormula.
+ * - Uses lean() rows & writes ONLY dirty rows back to MongoDB (fast on 1,500+ row / 5,000+ formula workbooks!)
+ * - Automatically resolves cross-workbook links against sibling workbooks belonging to the same user!
+ * - Preserves `security_redacted` and `date_ambiguity` issues!
  */
 export async function recalculateWorkspace(workbookId) {
-  const [sheets, allRows, sourceFiles, existingLinks] = await Promise.all([
-    Sheet.find({ workbookId }).sort({ sheetIndex: 1, createdAt: 1 }),
-    SheetRow.find({ workbookId }).sort({ rowIndex: 1 }),
+  const [workbook, sheets, allRows, sourceFiles, existingLinks] = await Promise.all([
+    Workbook.findById(workbookId).lean(),
+    Sheet.find({ workbookId }).sort({ sheetIndex: 1, createdAt: 1 }).lean(),
+    SheetRow.find({ workbookId }).sort({ rowIndex: 1 }).lean(),
     SourceFile.find({ workbookId }).lean(),
-    Link.find({ workbookId }),
+    Link.find({ workbookId }).lean(),
   ]);
 
   if (sheets.length === 0) {
@@ -140,7 +214,6 @@ export async function recalculateWorkspace(workbookId) {
     rowsBySheet.get(sid).push(r);
   }
 
-  // Lookup maps for sheet name rewriting across files.
   const sheetByFileAndName = new Map();
   const sheetsByName = new Map();
   for (const s of sheets) {
@@ -150,6 +223,20 @@ export async function recalculateWorkspace(workbookId) {
     if (!sheetsByName.has(sn)) sheetsByName.set(sn, []);
     sheetsByName.get(sn).push(s);
   }
+
+  // Only query sibling workbooks if at least one formula contains '[' (external ref)!
+  let hasAnyExternalToken = false;
+  for (const r of allRows) {
+    for (const c of Object.values(r.cells || {})) {
+      if (c?.f && c.f.includes('[')) {
+        hasAnyExternalToken = true;
+        break;
+      }
+    }
+    if (hasAnyExternalToken) break;
+  }
+
+  const siblingCtx = hasAnyExternalToken ? await loadSiblingWorkbookContext(workbook) : null;
 
   const supportedFns = getSupportedFunctions();
   const hf = HyperFormula.buildEmpty({
@@ -163,34 +250,90 @@ export async function recalculateWorkspace(workbookId) {
   });
 
   const hfIdBySheetId = new Map();
-  const sheetContentBySheetId = new Map();
-
+  const usedHfNames = new Set();
   for (const s of sheets) {
     hf.addSheet(s.hfSheetName);
     hfIdBySheetId.set(String(s._id), hf.getSheetId(s.hfSheetName));
+    usedHfNames.add(s.hfSheetName.toLowerCase());
+  }
+
+  // Lazily mount referenced sibling workbook sheets as read-only snapshot sheets inside HF!
+  const mountExternalSheet = async (extEntry) => {
+    const extSid = String(extEntry.sheet._id);
+    if (siblingCtx.loadedAliases.has(extSid)) {
+      return siblingCtx.loadedAliases.get(extSid);
+    }
+    const alias = allocateHfSheetName(`__xwb_${extEntry.sheet.name}`, usedHfNames);
+    hf.addSheet(alias);
+    const hfId = hf.getSheetId(alias);
+    const extRows = await SheetRow.find({ sheetId: extEntry.sheet._id }).sort({ rowIndex: 1 }).lean();
+    let maxR = extEntry.sheet.layout?.maxRowIndex ?? 0;
+    let maxC = extEntry.sheet.layout?.maxColIndex ?? 0;
+    for (const er of extRows) {
+      if (er.rowIndex > maxR) maxR = er.rowIndex;
+      for (const colLetter of Object.keys(er.cells || {})) {
+        const ci = colLetterToIndex(colLetter);
+        if (ci > maxC) maxC = ci;
+      }
+    }
+    const grid = Array.from({ length: maxR + 1 }, () => Array(maxC + 1).fill(null));
+    for (const er of extRows) {
+      for (const [colLetter, cell] of Object.entries(er.cells || {})) {
+        const ci = colLetterToIndex(colLetter);
+        grid[er.rowIndex][ci] = toHfInputValue(cell);
+      }
+    }
+    hf.setSheetContent(hfId, grid);
+    siblingCtx.loadedAliases.set(extSid, alias);
+    return alias;
+  };
+
+  // Pre-mount any sibling sheets referenced by formulas before setting sheet contents.
+  if (siblingCtx) {
+    for (const s of sheets) {
+      const sRows = rowsBySheet.get(String(s._id)) || [];
+      const srcFile = s.sourceFileId ? fileById.get(String(s.sourceFileId)) : null;
+      const extTargets = srcFile?.externalLinkTargets || {};
+      for (const rowDoc of sRows) {
+        for (const cell of Object.values(rowDoc.cells || {})) {
+          if (!cell?.f || !cell.f.includes('[')) continue;
+          const analysis = analyzeFormula(cell.f);
+          for (const ext of analysis.externalRefs) {
+            const realFile = extTargets[ext.fileToken] || ext.fileToken;
+            const localMatch = sheetByFileAndName.get(`${normalizeFileName(realFile)}::${ext.sheetName.toLowerCase()}`);
+            if (localMatch) continue;
+            const sibMatch = findExternalSheetMatch(realFile, ext.sheetName, siblingCtx);
+            if (sibMatch) {
+              await mountExternalSheet(sibMatch);
+            }
+          }
+        }
+      }
+    }
   }
 
   const newIssues = [];
-  const formulaMeta = []; // track every formula cell for post-calc verification
+  const formulaMeta = [];
   const missingFilesSet = new Set();
+  const discoveredCrossWbLinks = [];
   let unsupportedCount = 0;
 
   for (const s of sheets) {
     const sid = String(s._id);
     const sRows = rowsBySheet.get(sid) || [];
-    const srcFile = fileById.get(String(s.sourceFileId));
+    const srcFile = s.sourceFileId ? fileById.get(String(s.sourceFileId)) : null;
     const extTargets = srcFile?.externalLinkTargets || {};
-    const maxR = Math.max(s.layout?.maxRowIndex ?? 0, sRows.reduce((m, r) => Math.max(m, r.rowIndex), 0));
-    const maxC = Math.max(
-      s.layout?.maxColIndex ?? 0,
-      sRows.reduce((m, r) => {
-        const cols = Object.keys(r.cells || {}).map(colLetterToIndex);
-        return Math.max(m, ...cols, 0);
-      }, 0)
-    );
+    let maxR = s.layout?.maxRowIndex ?? 0;
+    let maxC = s.layout?.maxColIndex ?? 0;
+    for (const r of sRows) {
+      if (r.rowIndex > maxR) maxR = r.rowIndex;
+      for (const k of Object.keys(r.cells || {})) {
+        const ci = colLetterToIndex(k);
+        if (ci > maxC) maxC = ci;
+      }
+    }
 
     const grid = Array.from({ length: maxR + 1 }, () => Array(maxC + 1).fill(null));
-    const rowByIdx = new Map(sRows.map((r) => [r.rowIndex, r]));
 
     for (const rowDoc of sRows) {
       for (const [colLetter, cell] of Object.entries(rowDoc.cells || {})) {
@@ -199,18 +342,46 @@ export async function recalculateWorkspace(workbookId) {
         if (r > maxR || c > maxC) continue;
         const cellRef = coordsToCellRef(r, c);
 
-        if (cell.f) {
+        if (cell?.f) {
           const analysis = analyzeFormula(cell.f);
           const unsupportedFns = analysis.functions.filter((fn) => !supportedFns.has(fn));
           let hasUnresolvedExternal = false;
-          let unresolvedFileNames = [];
+          const unresolvedFileNames = [];
 
-          // Attempt rewriting cross-sheet and external workbook references to hfSheetNames.
           const rewritten = rewriteFormulaReferences(cell.f, {
             resolveExternal: (fileToken, targetSheetName) => {
               const realFile = extTargets[fileToken] || fileToken;
-              const match = sheetByFileAndName.get(`${normalizeFileName(realFile)}::${targetSheetName.toLowerCase()}`);
-              if (match) return match.hfSheetName;
+              const localMatch = sheetByFileAndName.get(`${normalizeFileName(realFile)}::${targetSheetName.toLowerCase()}`);
+              if (localMatch) return localMatch.hfSheetName;
+
+              if (siblingCtx) {
+                const sibMatch = findExternalSheetMatch(realFile, targetSheetName, siblingCtx);
+                if (sibMatch) {
+                  const alias = siblingCtx.loadedAliases.get(String(sibMatch.sheet._id));
+                  if (alias) {
+                    discoveredCrossWbLinks.push({
+                      workbookId,
+                      type: 'external_workbook',
+                      fromSheetId: s._id,
+                      fromSheetName: s.name,
+                      fromRef: cellRef,
+                      toWorkbookId: sibMatch.workbookId,
+                      toWorkbookName: sibMatch.workbookName,
+                      toFileName: sibMatch.workbookName,
+                      toSheetId: sibMatch.sheet._id,
+                      toSheetName: sibMatch.sheet.name,
+                      toRef: analysis.externalRefs.find(
+                        (e) => e.sheetName.toLowerCase() === targetSheetName.toLowerCase()
+                      )?.target || '',
+                      status: 'resolved',
+                      formula: cell.f,
+                      confidence: 1,
+                    });
+                    return alias;
+                  }
+                }
+              }
+
               hasUnresolvedExternal = true;
               unresolvedFileNames.push(`${realFile} (${targetSheetName})`);
               missingFilesSet.add(normalizeFileName(realFile));
@@ -232,11 +403,8 @@ export async function recalculateWorkspace(workbookId) {
           });
 
           if (hasUnresolvedExternal) {
-            // Preserve Excel cached value inside HF so dependent formulas don't silently zero out.
             grid[r][c] = toHfInputValue(cell);
-            formulaMeta.push({
-              sheetDoc: s, rowDoc, colLetter, cell, cellRef, status: 'fallback_missing_file',
-            });
+            formulaMeta.push({ sheetDoc: s, rowDoc, colLetter, cell, cellRef, status: 'fallback_missing_file' });
             newIssues.push({
               workbookId,
               sheetId: s._id,
@@ -256,9 +424,7 @@ export async function recalculateWorkspace(workbookId) {
           if (unsupportedFns.length > 0) {
             unsupportedCount += 1;
             grid[r][c] = toHfInputValue(cell);
-            formulaMeta.push({
-              sheetDoc: s, rowDoc, colLetter, cell, cellRef, status: 'fallback_unsupported',
-            });
+            formulaMeta.push({ sheetDoc: s, rowDoc, colLetter, cell, cellRef, status: 'fallback_unsupported' });
             newIssues.push({
               workbookId,
               sheetId: s._id,
@@ -277,9 +443,7 @@ export async function recalculateWorkspace(workbookId) {
 
           if (analysis.errorLiterals.length > 0) {
             grid[r][c] = rewritten;
-            formulaMeta.push({
-              sheetDoc: s, rowDoc, colLetter, cell, cellRef, status: 'error_literal',
-            });
+            formulaMeta.push({ sheetDoc: s, rowDoc, colLetter, cell, cellRef, status: 'error_literal' });
             newIssues.push({
               workbookId,
               sheetId: s._id,
@@ -298,9 +462,7 @@ export async function recalculateWorkspace(workbookId) {
 
           if (missingSheetRefs.length > 0) {
             grid[r][c] = rewritten;
-            formulaMeta.push({
-              sheetDoc: s, rowDoc, colLetter, cell, cellRef, status: 'missing_sheet',
-            });
+            formulaMeta.push({ sheetDoc: s, rowDoc, colLetter, cell, cellRef, status: 'missing_sheet' });
             newIssues.push({
               workbookId,
               sheetId: s._id,
@@ -318,33 +480,24 @@ export async function recalculateWorkspace(workbookId) {
           }
 
           grid[r][c] = normalizeFormulaForHyperFormula(rewritten);
-          formulaMeta.push({
-            sheetDoc: s, rowDoc, colLetter, cell, cellRef, status: 'calculated',
-          });
+          formulaMeta.push({ sheetDoc: s, rowDoc, colLetter, cell, cellRef, status: 'calculated' });
         } else {
-          // Non-formula cell
-          const val = cell.v ?? cell.origV;
-          if (val === null || val === undefined || val === '') {
-            grid[r][c] = null;
-          } else if (typeof val === 'number' && Number.isFinite(val)) {
-            grid[r][c] = val;
-          } else if (typeof val === 'boolean') {
-            grid[r][c] = val;
-          } else {
-            grid[r][c] = String(val);
-          }
+          const val = cell?.v ?? cell?.origV;
+          if (val === null || val === undefined || val === '') grid[r][c] = null;
+          else if (typeof val === 'number' && Number.isFinite(val)) grid[r][c] = val;
+          else if (typeof val === 'boolean') grid[r][c] = val;
+          else grid[r][c] = String(val);
         }
       }
     }
 
-    sheetContentBySheetId.set(sid, { grid, rowByIdx, maxR, maxC });
     hf.setSheetContent(hfIdBySheetId.get(sid), grid);
   }
 
   let matchedCells = 0;
   let mismatchedCells = 0;
   let errorCells = 0;
-  const dirtyRows = new Map(); // rowId -> rowDoc
+  const dirtyRows = new Map();
 
   for (const meta of formulaMeta) {
     const { sheetDoc, rowDoc, colLetter, cell, cellRef, status } = meta;
@@ -353,11 +506,17 @@ export async function recalculateWorkspace(workbookId) {
     const r = rowDoc.rowIndex;
 
     if (status === 'fallback_missing_file' || status === 'fallback_unsupported') {
-      cell.hfStatus = status;
-      rowDoc.markModified('cells');
-      dirtyRows.set(String(rowDoc._id), rowDoc);
+      if (cell.hfStatus !== status) {
+        cell.hfStatus = status;
+        dirtyRows.set(String(rowDoc._id), rowDoc);
+      }
       continue;
     }
+
+    const prevV = cell.v;
+    const prevDisplay = cell.displayV;
+    const prevStatus = cell.hfStatus;
+    const prevErr = cell.errorCode;
 
     let computed = hf.getCellValue({ sheet: hfId, row: r, col: c });
     let errCode = null;
@@ -380,9 +539,7 @@ export async function recalculateWorkspace(workbookId) {
           computedValue: errCode,
           issueType: isCycle ? 'circular_reference' : 'broken_reference',
           severity: 'error',
-          message: isCycle
-            ? `Circular reference detected (${errCode}).`
-            : `Formula evaluated to error ${errCode}.`,
+          message: isCycle ? `Circular reference detected (${errCode}).` : `Formula evaluated to error ${errCode}.`,
         });
       }
     } else {
@@ -392,7 +549,6 @@ export async function recalculateWorkspace(workbookId) {
         computed = Math.round((computed + Number.EPSILON) * 1e6) / 1e6;
       }
 
-      // Compare HyperFormula calculated value vs original Excel cached value.
       const hasOrig = cell.origV !== null && cell.origV !== undefined && cell.origV !== '';
       if (hasOrig && !isErrorString(cell.origV)) {
         if (valuesMatch(cell.origV, computed)) {
@@ -421,7 +577,6 @@ export async function recalculateWorkspace(workbookId) {
       }
     }
 
-    // Store computed value and ISO display value (for date-formatted cells).
     cell.v = computed;
     if (typeof computed === 'number' && isDateFormat(cell.z)) {
       cell.displayV = excelSerialToIso(computed) || computed;
@@ -429,22 +584,55 @@ export async function recalculateWorkspace(workbookId) {
       cell.displayV = computed;
     }
 
-    rowDoc.markModified('cells');
-    dirtyRows.set(String(rowDoc._id), rowDoc);
+    if (
+      cell.v !== prevV ||
+      cell.displayV !== prevDisplay ||
+      cell.hfStatus !== prevStatus ||
+      cell.errorCode !== prevErr
+    ) {
+      dirtyRows.set(String(rowDoc._id), rowDoc);
+    }
   }
 
-  // Persist mutated SheetRows.
-  const bulkOps = [];
-  for (const rowDoc of dirtyRows.values()) {
-    bulkOps.push({
-      updateOne: {
-        filter: { _id: rowDoc._id },
-        update: { $set: { cells: rowDoc.cells } },
-      },
-    });
+  // Persist ONLY dirty rows!
+  if (dirtyRows.size > 0) {
+    const bulkOps = [];
+    for (const rowDoc of dirtyRows.values()) {
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: rowDoc._id },
+          update: { $set: { cells: rowDoc.cells } },
+        },
+      });
+    }
+    await SheetRow.bulkWrite(bulkOps, { ordered: false });
   }
-  if (bulkOps.length > 0) {
-    await SheetRow.bulkWrite(bulkOps);
+
+  // Update cross-workbook resolved link records cleanly for cascade recalculation!
+  if (discoveredCrossWbLinks.length > 0) {
+    const dedupCross = new Map();
+    for (const l of discoveredCrossWbLinks) {
+      dedupCross.set(`${l.fromSheetId}|${l.fromRef}|${l.toWorkbookId}|${l.toSheetId}`, l);
+    }
+    const existingExternalKeys = new Set(
+      existingLinks
+        .filter((l) => l.type === 'external_workbook')
+        .map((l) => `${l.fromSheetId}|${l.fromRef}|${l.toWorkbookId || ''}|${l.toSheetId || ''}`)
+    );
+    const toInsert = [];
+    for (const [k, l] of dedupCross.entries()) {
+      if (!existingExternalKeys.has(k)) toInsert.push(l);
+    }
+    // Remove stale unresolved entries that are now resolved
+    for (const el of existingLinks) {
+      if (el.type === 'external_workbook' && el.status !== 'resolved') {
+        const nowResolved = discoveredCrossWbLinks.some(
+          (dl) => String(dl.fromSheetId) === String(el.fromSheetId) && dl.fromRef === el.fromRef
+        );
+        if (nowResolved) await Link.deleteOne({ _id: el._id });
+      }
+    }
+    if (toInsert.length > 0) await Link.insertMany(toInsert);
   }
 
   // Refresh calculation issues (keep security_redacted and date_ambiguity!).
@@ -463,26 +651,7 @@ export async function recalculateWorkspace(workbookId) {
   });
 
   if (newIssues.length > 0) {
-    await FormulaIssue.insertMany(newIssues);
-  }
-
-  // Also refresh resolved status on existing external_workbook / formula links if files were added!
-  const linkUpdates = [];
-  for (const lnk of existingLinks) {
-    if (lnk.type === 'external_workbook' && lnk.status !== 'resolved' && lnk.toFileName && lnk.toSheetName) {
-      const resolved = sheetByFileAndName.get(`${normalizeFileName(lnk.toFileName)}::${lnk.toSheetName.toLowerCase()}`);
-      if (resolved) {
-        linkUpdates.push({
-          updateOne: {
-            filter: { _id: lnk._id },
-            update: { $set: { status: 'resolved', toSheetId: resolved._id } },
-          },
-        });
-      }
-    }
-  }
-  if (linkUpdates.length > 0) {
-    await Link.bulkWrite(linkUpdates);
+    await FormulaIssue.insertMany(newIssues.slice(0, 500));
   }
 
   const summary = {
@@ -567,7 +736,7 @@ export async function expandFormulasForAppendedRow(workbookId, targetSheet, oldE
   const newEndRow1 = newEndRow0 + 1;
   if (newEndRow1 <= oldEndRow1) return 0;
 
-  const allRows = await SheetRow.find({ workbookId });
+  const allRows = await SheetRow.find({ workbookId }).lean();
   const targetNames = new Set([targetSheet.name.toLowerCase(), targetSheet.hfSheetName.toLowerCase()]);
   let updatedCount = 0;
   const ops = [];
@@ -576,7 +745,7 @@ export async function expandFormulasForAppendedRow(workbookId, targetSheet, oldE
     const isLocalTarget = String(rowDoc.sheetId) === String(targetSheet._id);
     let dirty = false;
     for (const cell of Object.values(rowDoc.cells || {})) {
-      if (!cell.f) continue;
+      if (!cell?.f) continue;
       const res = expandRangeEndRowInFormula(cell.f, {
         isTargetSheet: (sn) => targetNames.has(String(sn).toLowerCase()),
         isLocalTarget,
@@ -599,7 +768,7 @@ export async function expandFormulasForAppendedRow(workbookId, targetSheet, oldE
     }
   }
 
-  if (ops.length > 0) await SheetRow.bulkWrite(ops);
+  if (ops.length > 0) await SheetRow.bulkWrite(ops, { ordered: false });
   return updatedCount;
 }
 
@@ -616,7 +785,6 @@ export function applyValueToCell(cell, inputValue, columnMeta = null) {
     return next;
   }
 
-  // User entered a literal value (clears formula on that cell).
   next.f = null;
   next.errorCode = null;
   next.hfStatus = 'manual';
@@ -642,6 +810,15 @@ export function applyValueToCell(cell, inputValue, columnMeta = null) {
       next.w = inputValue.slice(0, 10);
       return next;
     }
+  }
+
+  if (typeof inputValue === 'boolean') {
+    next.v = inputValue;
+    next.origV = inputValue;
+    next.displayV = inputValue;
+    next.t = 'b';
+    next.w = inputValue ? 'TRUE' : 'FALSE';
+    return next;
   }
 
   if (typeof inputValue === 'number' && Number.isFinite(inputValue)) {

@@ -76,19 +76,56 @@ export const api = {
   listMappings: (wid) => request(`/workbooks/${wid}/imports/mappings`),
   deleteMapping: (wid, mid) => request(`/workbooks/${wid}/imports/mappings/${mid}`, { method: 'DELETE' }),
 
-  // Sheets
+  // Sheets (full Excel-like CRUD)
   listSheets: (wid) => request(`/workbooks/${wid}/sheets`),
-  getSheet: (wid, sid) => request(`/workbooks/${wid}/sheets/${sid}`),
+  createSheet: (wid, payload) =>
+    request(`/workbooks/${wid}/sheets`, { method: 'POST', body: JSON.stringify(payload) }),
+  renameSheet: (wid, sid, name) =>
+    request(`/workbooks/${wid}/sheets/${sid}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+  duplicateSheet: (wid, sid) =>
+    request(`/workbooks/${wid}/sheets/${sid}/duplicate`, { method: 'POST' }),
+  deleteSheet: (wid, sid) =>
+    request(`/workbooks/${wid}/sheets/${sid}`, { method: 'DELETE' }),
+  getSheet: (wid, sid, params = {}) => {
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== null && v !== undefined && v !== '') sp.set(k, String(v));
+    }
+    const qs = sp.toString();
+    return request(`/workbooks/${wid}/sheets/${sid}${qs ? `?${qs}` : ''}`);
+  },
   editCell: (wid, sid, payload) =>
     request(`/workbooks/${wid}/sheets/${sid}/cells`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  addSheetRow: (wid, sid, values) =>
-    request(`/workbooks/${wid}/sheets/${sid}/rows`, { method: 'POST', body: JSON.stringify({ values }) }),
+  batchEditCells: (wid, sid, edits) =>
+    request(`/workbooks/${wid}/sheets/${sid}/cells/batch`, { method: 'PATCH', body: JSON.stringify({ edits }) }),
+  styleCell: (wid, sid, payload) =>
+    request(`/workbooks/${wid}/sheets/${sid}/cells/style`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  addSheetRow: (wid, sid, values = {}, insertAtRowIndex = undefined) =>
+    request(`/workbooks/${wid}/sheets/${sid}/rows`, {
+      method: 'POST',
+      body: JSON.stringify(insertAtRowIndex !== undefined ? { values, insertAtRowIndex } : { values }),
+    }),
+  duplicateSheetRow: (wid, sid, rowIndex) =>
+    request(`/workbooks/${wid}/sheets/${sid}/rows/${rowIndex}/duplicate`, { method: 'POST' }),
   deleteSheetRow: (wid, sid, rowIndex) =>
     request(`/workbooks/${wid}/sheets/${sid}/rows/${rowIndex}`, { method: 'DELETE' }),
   addCustomField: (wid, sid, payload) =>
     request(`/workbooks/${wid}/sheets/${sid}/fields`, { method: 'POST', body: JSON.stringify(payload) }),
+  editField: (wid, sid, colLetter, payload) =>
+    request(`/workbooks/${wid}/sheets/${sid}/fields/${colLetter}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteField: (wid, sid, colLetter) =>
+    request(`/workbooks/${wid}/sheets/${sid}/fields/${colLetter}`, { method: 'DELETE' }),
+  setTotalsRow: (wid, sid, payload) =>
+    request(`/workbooks/${wid}/sheets/${sid}/totals-row`, { method: 'POST', body: JSON.stringify(payload) }),
   updateSheetMapping: (wid, sid, payload) =>
     request(`/workbooks/${wid}/sheets/${sid}/mapping`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  // Cross-file links & formula catalog
+  getFormulaCatalog: (wid) => request(`/workbooks/${wid}/formulas/catalog`),
+  getLinkTargets: () => request('/workbooks/catalog/targets'),
+  previewLinkTarget: (twid, tsid) => request(`/workbooks/catalog/targets/${twid}/${tsid}/preview`),
+  applyLink: (wid, payload) =>
+    request(`/workbooks/${wid}/links/apply`, { method: 'POST', body: JSON.stringify(payload) }),
 
   // Records
   listRecords: (wid, params = {}) => {

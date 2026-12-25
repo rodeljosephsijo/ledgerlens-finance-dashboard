@@ -11,6 +11,8 @@ const linkSchema = new mongoose.Schema(
     fromSheetId: { type: mongoose.Schema.Types.ObjectId, ref: 'Sheet', required: true, index: true },
     fromSheetName: { type: String, default: '' },
     fromRef: { type: String, required: true }, // cell ref or col letter
+    toWorkbookId: { type: mongoose.Schema.Types.ObjectId, ref: 'Workbook', default: null, index: true },
+    toWorkbookName: { type: String, default: null },
     toFileName: { type: String, default: null },
     toSheetId: { type: mongoose.Schema.Types.ObjectId, ref: 'Sheet', default: null },
     toSheetName: { type: String, default: null },

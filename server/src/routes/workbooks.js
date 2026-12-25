@@ -14,9 +14,7 @@ import { DashboardLayout } from '../models/DashboardLayout.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requireWorkbook } from '../middleware/workbookAccess.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
-import { recalculateWorkspace } from '../services/calc/formulaEngine.js';
-import { reconcileWorkbookTotals } from '../services/calc/reconciler.js';
-import { syncAllRecordsInWorkbook } from '../services/calc/recordSync.js';
+import { recalculateWithDependents } from '../services/calc/cascade.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -133,22 +131,11 @@ router.post(
   '/:workbookId/recalculate',
   requireWorkbook,
   asyncHandler(async (req, res) => {
-    const wid = req.workbook._id;
-    const calcSummary = await recalculateWorkspace(wid);
-    await syncAllRecordsInWorkbook(wid);
-    const reconciliation = await reconcileWorkbookTotals(wid);
+    const result = await recalculateWithDependents(req.workbook._id);
     return res.json({
-      calcSummary: {
-        totalFormulaCells: calcSummary.totalFormulaCells,
-        matchedCells: calcSummary.matchedCells,
-        mismatchedCells: calcSummary.mismatchedCells,
-        errorCells: calcSummary.errorCells,
-        unsupportedFormulas: calcSummary.unsupportedFormulas,
-        missingFiles: calcSummary.missingFiles,
-        totalsChecksPassed: reconciliation.passed,
-        totalsChecksFailed: reconciliation.failed,
-      },
-      totalsChecks: reconciliation.checks,
+      calcSummary: result.calcSummary,
+      totalsChecks: result.reconciliation.checks,
+      cascadedWorkbookCount: result.cascadedWorkbookIds.length,
     });
   })
 );
