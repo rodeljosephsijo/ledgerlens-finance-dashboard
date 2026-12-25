@@ -15,6 +15,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { requireWorkbook } from '../middleware/workbookAccess.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { recalculateWithDependents } from '../services/calc/cascade.js';
+import { reconcileWorkbookTotals } from '../services/calc/reconciler.js';
 
 const router = Router();
 router.use(requireAuth);
