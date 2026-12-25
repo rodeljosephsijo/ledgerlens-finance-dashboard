@@ -1,0 +1,277 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(html[data-theme="dark"], html[data-theme="dark"] *, :root:has(> head > meta[name="color-scheme"][content="dark"]) *, .dark, .dark *));
+
+:root {
+  color-scheme: light dark;
+
+  --surface-canvas-light: #f6f7f9;
+  --surface-canvas-dark: #0b1116;
+  --surface-card-light: #ffffff;
+  --surface-card-dark: #111920;
+  --surface-muted-light: #eef2f5;
+  --surface-muted-dark: #19242d;
+  --border-subtle-light: #e2e8ee;
+  --border-subtle-dark: #253441;
+  --text-primary-light: #0f172a;
+  --text-primary-dark: #f1f5f9;
+  --text-secondary-light: #475569;
+  --text-secondary-dark: #94a3b8;
+  --accent-light: #0f766e;
+  --accent-dark: #2dd4bf;
+  --accent-hover-light: #115e59;
+  --accent-hover-dark: #5eead4;
+
+  --surface-canvas: var(--surface-canvas-light);
+  --surface-card: var(--surface-card-light);
+  --surface-muted: var(--surface-muted-light);
+  --border-subtle: var(--border-subtle-light);
+  --text-primary: var(--text-primary-light);
+  --text-secondary: var(--text-secondary-light);
+  --accent: var(--accent-light);
+  --accent-hover: var(--accent-hover-light);
+
+  @media (prefers-color-scheme: dark) {
+    --surface-canvas: var(--surface-canvas-dark);
+    --surface-card: var(--surface-card-dark);
+    --surface-muted: var(--surface-muted-dark);
+    --border-subtle: var(--border-subtle-dark);
+    --text-primary: var(--text-primary-dark);
+    --text-secondary: var(--text-secondary-dark);
+    --accent: var(--accent-dark);
+    --accent-hover: var(--accent-hover-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --surface-canvas: light-dark(var(--surface-canvas-light), var(--surface-canvas-dark));
+    --surface-card: light-dark(var(--surface-card-light), var(--surface-card-dark));
+    --surface-muted: light-dark(var(--surface-muted-light), var(--surface-muted-dark));
+    --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
+    --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
+    --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
+    --accent: light-dark(var(--accent-light), var(--accent-dark));
+    --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
+  }
+
+  accent-color: var(--accent);
+  scrollbar-color: light-dark(#94a3b8, #475569) transparent;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+    --surface-canvas: var(--surface-canvas-dark);
+    --surface-card: var(--surface-card-dark);
+    --surface-muted: var(--surface-muted-dark);
+    --border-subtle: var(--border-subtle-dark);
+    --text-primary: var(--text-primary-dark);
+    --text-secondary: var(--text-secondary-dark);
+    --accent: var(--accent-dark);
+    --accent-hover: var(--accent-hover-dark);
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+    --surface-canvas: var(--surface-canvas-light);
+    --surface-card: var(--surface-card-light);
+    --surface-muted: var(--surface-muted-light);
+    --border-subtle: var(--border-subtle-light);
+    --text-primary: var(--text-primary-light);
+    --text-secondary: var(--text-secondary-light);
+    --accent: var(--accent-light);
+    --accent-hover: var(--accent-hover-light);
+  }
+}
+
+html,
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--surface-canvas);
+  color: var(--text-primary);
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.ll-card {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.875rem;
+}
+
+.ll-muted {
+  background-color: var(--surface-muted);
+}
+
+.ll-input {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  border-radius: 0.5rem;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.ll-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.ll-btn-primary {
+  background-color: var(--accent);
+  color: #ffffff;
+  border-radius: 0.5rem;
+  font-weight: 500;
+  transition: filter 140ms ease, transform 80ms ease;
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .ll-btn-primary {
+  color: #06211e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .ll-btn-primary {
+    color: #06211e;
+  }
+}
+.ll-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.ll-btn-primary:active:not(:disabled) {
+  transform: scale(0.99);
+}
+.ll-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ll-btn-ghost {
+  background-color: transparent;
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.5rem;
+  transition: background-color 140ms ease;
+}
+.ll-btn-ghost:hover:not(:disabled) {
+  background-color: var(--surface-muted);
+}
+
+/* Native modal dialog containment (Modern Web Guidance) */
+dialog.ll-modal {
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+  background-color: var(--surface-card);
+  color: var(--text-primary);
+  max-width: min(94vw, 44rem);
+  width: 100%;
+  box-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.35);
+}
+dialog.ll-modal.ll-modal-lg {
+  max-width: min(96vw, 62rem);
+}
+dialog.ll-modal.ll-modal-sm {
+  max-width: min(94vw, 28rem);
+}
+dialog.ll-modal:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+}
+dialog.ll-modal::backdrop {
+  background: rgba(9, 15, 22, 0.55);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Mobile drawer dialog */
+dialog.ll-drawer {
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  width: min(82vw, 18rem);
+  height: 100svh;
+  max-height: none;
+  max-width: none;
+}
+dialog.ll-drawer:modal {
+  overscroll-behavior: contain;
+}
+dialog.ll-drawer::backdrop {
+  background: rgba(9, 15, 22, 0.55);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Visually hidden helper for live announcements */
+.sr-only-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Responsive table wrapper */
+.ll-table-wrap {
+  overflow: auto;
+  max-inline-size: 100%;
+}
+.ll-table-wrap table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.ll-table-wrap thead th {
+  position: sticky;
+  inset-block-start: 0;
+  background-color: var(--surface-muted);
+  z-index: 2;
+}
+
+/* Accessible toast region */
+.ll-toast-stack {
+  position: fixed;
+  inset-block-end: 1.25rem;
+  inset-inline-end: 1.25rem;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: min(24rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+.ll-toast-item {
+  pointer-events: auto;
+  background-color: var(--surface-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.75rem;
+  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.28);
+}
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: #64748b80;
+    border-radius: 999px;
+  }
+}
+
+/* Subtle dot pattern for spreadsheet view empty background */
+.sheet-grid-cell {
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
