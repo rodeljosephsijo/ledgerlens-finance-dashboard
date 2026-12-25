@@ -17,17 +17,21 @@ export function DiagnosticsPage({ workbookId, onChanged }) {
   const { notify } = useToast();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [recalcBusy, setRecalcBusy] = useState(false);
   const [subTab, setSubTab] = useState('reconciliation');
   const [issueFilter, setIssueFilter] = useState('all');
 
   const load = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await api.getDiagnostics(workbookId);
       setData(res);
     } catch (err) {
-      notify(err.message || 'Could not load diagnostics.', 'error');
+      const msg = err.message || 'Could not load diagnostics.';
+      setError(msg);
+      notify(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -62,8 +66,25 @@ export function DiagnosticsPage({ workbookId, onChanged }) {
     }
   };
 
-  if (loading || !data) {
+  if (loading) {
     return <div className="ll-card p-10 text-center text-sm text-[var(--text-secondary)]">Loading formula diagnostics…</div>;
+  }
+
+  if (error || !data) {
+    return (
+      <div className="ll-card p-10 text-center space-y-3">
+        <div className="text-sm text-rose-600 dark:text-rose-400 font-medium">
+          {error || 'Could not load formula diagnostics.'}
+        </div>
+        <button
+          type="button"
+          onClick={load}
+          className="ll-btn-primary px-4 py-2 text-sm inline-flex items-center gap-2 cursor-pointer"
+        >
+          <RefreshCw className="w-4 h-4" /> Retry
+        </button>
+      </div>
+    );
   }
 
   const cs = data.calcSummary || {};

@@ -351,6 +351,14 @@ async function runAllTests() {
       });
       assert.equal(layoutRes.status, 200);
 
+      // Verify GET /diagnostics works end-to-end (catches missing imports like reconcileWorkbookTotals)
+      const diagRes = await fetch(`${base}/workbooks/${defaultWorkbookId}/diagnostics`, { headers });
+      assert.equal(diagRes.status, 200, 'GET /diagnostics must return 200');
+      const diagJson = await diagRes.json();
+      assert.ok(Array.isArray(diagJson.issues), 'diagnostics should return issues array');
+      assert.ok(Array.isArray(diagJson.totalsChecks), 'diagnostics should return totalsChecks array');
+      assert.ok(Array.isArray(diagJson.links), 'diagnostics should return links array');
+
       // =====================================================================
       // TEST 5: Excel Export Round-Trip Verification
       // =====================================================================
